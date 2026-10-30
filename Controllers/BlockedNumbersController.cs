@@ -52,7 +52,7 @@ public class BlockedNumbersController
         }
 
         string identity =
-            $"Blocked-{request.Number.Replace("+", "")}";
+            request.Number.Replace("+", "");
 
         string pattern =
             $"^\\{request.Number}$";
