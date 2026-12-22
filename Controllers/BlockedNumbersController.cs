@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using System.Text.Json;
 using TeamsBlockManager.Models;
 using TeamsBlockManager.Services;
 
@@ -9,13 +8,16 @@ public class BlockedNumbersController
     : ControllerBase
 {
     private readonly PowerShellService _ps;
+    private readonly BlocklistService _blocklist;
     private readonly IWebHostEnvironment _environment;
 
     public BlockedNumbersController(
         PowerShellService ps,
+        BlocklistService blocklist,
         IWebHostEnvironment environment)
     {
         _ps = ps;
+        _blocklist = blocklist;
         _environment = environment;
     }
     private string GetScriptPath(
@@ -28,70 +30,95 @@ public class BlockedNumbersController
     }
 
     [HttpGet]
-    public async Task<IActionResult> Get()
+    public async Task<IActionResult> Get(
+        [FromQuery] bool refresh = false)
     {
-        var result =
-            await _ps.RunScript(
-        GetScriptPath(
-        "GetBlockedNumbers.ps1"));
-
-        var numbers =
-            JsonSerializer.Deserialize<
-                List<BlockedNumber>>(result);
-
-        return Ok(numbers);
+        return Ok(
+            await _blocklist.Get(refresh));
     }
 
     [HttpPost]
     public async Task<IActionResult> Add(
         [FromBody] AddBlockedNumberRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Number))
+        string? number =
+            PhoneNumber.Normalise(request.Number);
+
+        if (number is null)
         {
-            return BadRequest("Number required");
+            return BadRequest(
+                "Enter a UK number starting with 0, or an " +
+                "international number such as +441234567890.");
         }
 
         string identity =
-            request.Number.Replace("+", "");
+            number.TrimStart('+');
 
         string pattern =
-            $"^\\{request.Number}$";
+            $"^\\{number}$";
 
-        string args =
-            $"-Identity \"{identity}\" " +
-            $"-Pattern \"{pattern}\" " +
-            $"-Description \"{request.Description}\"";
+        var existing =
+            await _blocklist.Get();
 
-        var result =
-            await _ps.RunScript(
-    GetScriptPath(
-        "AddBlockedNumber.ps1"),
-    args);
+        var blockedBy =
+            existing.FirstOrDefault(
+                e => e.Enabled && e.Matches(number));
 
-        return Ok(result);
+        if (blockedBy is not null)
+        {
+            return Conflict(
+                $"{number} is already blocked by the entry " +
+                $"\"{blockedBy.Identity}\".");
+        }
+
+        if (existing.Any(
+            e => string.Equals(
+                e.Identity,
+                identity,
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            return Conflict(
+                $"An entry named \"{identity}\" already exists but " +
+                $"is not blocking {number}. Delete it, then add " +
+                "the number again.");
+        }
+
+        try
+        {
+            var result =
+                await _ps.RunScript(
+                    GetScriptPath(
+                        "AddBlockedNumber.ps1"),
+                    ("Identity", identity),
+                    ("Pattern", pattern),
+                    ("Description", request.Description));
+
+            return Ok(result);
+        }
+        finally
+        {
+            // Even a failed or timed-out script may have made the change.
+            _blocklist.Invalidate();
+        }
     }
 
     [HttpDelete("{identity}")]
     public async Task<IActionResult> Delete(
     string identity)
     {
-        string args =
-            $"-Identity \"{identity}\"";
+        try
+        {
+            var result =
+                await _ps.RunScript(
+                    GetScriptPath(
+                        "RemoveBlockedNumber.ps1"),
+                    ("Identity", identity));
 
-        var result =
-            await _ps.RunScript(
-    GetScriptPath(
-        "RemoveBlockedNumber.ps1"),
-    args);
-
-        return Ok(result);
+            return Ok(result);
+        }
+        finally
+        {
+            _blocklist.Invalidate();
+        }
     }
-    [HttpGet("path")]
-    public IActionResult ScriptPath()
-    {
-        return Ok(
-            GetScriptPath(
-                "GetBlockedNumbers.ps1"));
-    }
-
 }
