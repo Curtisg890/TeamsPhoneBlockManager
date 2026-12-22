@@ -2,7 +2,6 @@
 using System.Text.Json;
 using TeamsBlockManager.Models;
 using TeamsBlockManager.Services;
-using System.Security.Cryptography.X509Certificates;
 
 namespace TeamsBlockManager.Controllers;
 
@@ -12,13 +11,16 @@ public class SettingsController : ControllerBase
 {
     private readonly IWebHostEnvironment _environment;
     private readonly PowerShellService _ps;
+    private readonly BlocklistService _blocklist;
 
     public SettingsController(
         IWebHostEnvironment environment,
-        PowerShellService ps)
+        PowerShellService ps,
+        BlocklistService blocklist)
     {
         _environment = environment;
         _ps = ps;
+        _blocklist = blocklist;
     }
 
     private string ConfigFile()
@@ -85,6 +87,9 @@ public class SettingsController : ControllerBase
                 ConfigFile(),
                 json);
 
+            // The new settings may point to a different tenant.
+            _blocklist.Invalidate();
+
             return Ok(
                 new
                 {
@@ -130,75 +135,5 @@ public class SettingsController : ControllerBase
                         ex.Message
                 });
         }
-    }
-
-    [HttpGet("diagnostics")]
-    public IActionResult Diagnostics()
-    {
-        try
-        {
-            string file =
-                ConfigFile();
-
-            bool exists =
-                System.IO.File.Exists(
-                    file);
-
-            return Ok(
-                new
-                {
-                    CurrentUser =
-                        Environment.UserName,
-
-                    SettingsFile =
-                        file,
-
-                    SettingsFileExists =
-                        exists,
-
-                    ContentRoot =
-                        _environment
-                            .ContentRootPath
-                });
-        }
-        catch (Exception ex)
-        {
-            return BadRequest(
-                new
-                {
-                    Error =
-                        ex.Message
-                });
-        }
-
-    }
-    [HttpGet("whoami")]
-    public IActionResult WhoAmI()
-    {
-        return Ok(new
-        {
-            User =
-                Environment.UserName
-        });
-    }
-    [HttpGet("certs")]
-    public IActionResult Certs()
-    {
-        using var store =
-            new X509Store(
-                StoreName.My,
-                StoreLocation.CurrentUser);
-
-        store.Open(OpenFlags.ReadOnly);
-
-        return Ok(
-            store.Certificates
-                 .Cast<X509Certificate2>()
-                 .Select(c => new
-                 {
-                     c.Subject,
-                     c.Thumbprint,
-                     c.HasPrivateKey
-                 }));
     }
 }

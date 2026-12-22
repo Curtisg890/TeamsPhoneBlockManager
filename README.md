@@ -42,8 +42,23 @@ Full installation documentation is available in the Wiki:
 - Microsoft Teams Phone
 - PowerShell 7
 - MicrosoftTeams PowerShell Module
-- .NET 8
-- IIS
+- .NET 10 (ASP.NET Core Hosting Bundle)
+- IIS with Windows Authentication
+
+## Access control
+
+Only members of one Windows group can use the site, and it will not start until that group is set.
+
+1. In IIS, enable **Windows Authentication** for the site and disable **Anonymous Authentication**.
+2. Create `appsettings.Production.json` in the published folder:
+
+   ```json
+   {
+     "Authorization": {
+       "AdminGroup": "DOMAIN\\GroupName"
+     }
+   }
+   ```
 
 ## License
 

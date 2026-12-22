@@ -6,6 +6,42 @@ const BLOCKLIST_API =
 const SETTINGS_API =
     "/api/Settings";
 
+// Show the number Teams actually blocks, taken from the pattern
+// (for example ^\+441234567890$). The identity is only a label.
+function displayNumber(item) {
+    const match =
+        /^\^\\(\+\d+)\$$/.exec(
+            item.pattern || ""
+        );
+
+    return match
+        ? match[1]
+        : item.identity;
+}
+
+// Preview of what the server will block, or null if it is not a valid
+// number. Keep in step with PhoneNumber.Normalise.
+function normaliseNumber(input) {
+    if (input.includes("(0)")) {
+        return null;
+    }
+
+    let number =
+        input.replace(/[\s\-.()]/g, "");
+
+    if (number.startsWith("00")) {
+        number = "+" + number.slice(2);
+    } else if (
+        /^0[1-9][0-9]{8,9}$/.test(number)
+    ) {
+        number = "+44" + number.slice(1);
+    }
+
+    return /^\+[1-9][0-9]{4,14}$/.test(number)
+        ? number
+        : null;
+}
+
 function App() {
     const [page, setPage] =
         useState("blocklist");
@@ -49,14 +85,18 @@ function App() {
         loadNumbers();
     }, []);
 
-    async function loadNumbers() {
+    async function loadNumbers(
+        refresh = false
+    ) {
         setLoading(true);
         setErrorMessage("");
 
         try {
             const response =
                 await fetch(
-                    BLOCKLIST_API
+                    refresh
+                        ? `${BLOCKLIST_API}?refresh=true`
+                        : BLOCKLIST_API
                 );
 
             if (!response.ok) {
@@ -99,6 +139,16 @@ function App() {
                     }
                 );
 
+            if (
+                response.status === 400 ||
+                response.status === 409
+            ) {
+                setErrorMessage(
+                    await response.text()
+                );
+                return;
+            }
+
             if (!response.ok) {
                 throw new Error();
             }
@@ -119,11 +169,11 @@ function App() {
     }
 
     async function deleteNumber(
-        identity
+        item
     ) {
         if (
             !window.confirm(
-                `Delete ${identity}?`
+                `Delete ${displayNumber(item)}?`
             )
         ) {
             return;
@@ -135,7 +185,7 @@ function App() {
         try {
             const response =
                 await fetch(
-                    `${BLOCKLIST_API}/${identity}`,
+                    `${BLOCKLIST_API}/${encodeURIComponent(item.identity)}`,
                     {
                         method: "DELETE",
                     }
@@ -254,6 +304,8 @@ function App() {
     const filteredItems =
         items.filter((item) =>
             (
+                displayNumber(item) +
+                " " +
                 item.identity +
                 " " +
                 (item.description ||
@@ -264,6 +316,14 @@ function App() {
                     search.toLowerCase()
                 )
         );
+
+    const problemCount =
+        items.filter(
+            (item) => item.problem
+        ).length;
+
+    const numberToBlock =
+        normaliseNumber(number);
 
     const styles = {
         page: {
@@ -642,7 +702,7 @@ function App() {
                                     style={
                                         styles.input
                                     }
-                                    placeholder="+441234567890"
+                                    placeholder="01234 567890 or +441234567890"
                                     value={
                                         number
                                     }
@@ -687,6 +747,22 @@ function App() {
                                     Add
                                 </button>
                             </div>
+
+                            {number.trim() && (
+                                <p
+                                    style={{
+                                        marginBottom: 0,
+                                        color:
+                                            numberToBlock
+                                                ? "#86efac"
+                                                : "#fcd34d",
+                                    }}
+                                >
+                                    {numberToBlock
+                                        ? `Will block ${numberToBlock}`
+                                        : "Enter a UK number starting with 0, or an international number starting with +."}
+                                </p>
+                            )}
                         </div>
 
                         <div
@@ -729,13 +805,31 @@ function App() {
                                     style={
                                         styles.secondaryButton
                                     }
-                                    onClick={
-                                        loadNumbers
+                                    onClick={() =>
+                                        loadNumbers(
+                                            true
+                                        )
                                     }
                                 >
                                     Refresh
                                 </button>
                             </div>
+
+                            {!loading &&
+                                problemCount > 0 && (
+                                    <p
+                                        style={{
+                                            color:
+                                                "#fcd34d",
+                                        }}
+                                    >
+                                        ⚠ Entries not
+                                        blocking the
+                                        number in their
+                                        name:{" "}
+                                        {problemCount}
+                                    </p>
+                                )}
 
                             {loading ? (
                                 <p>
@@ -776,9 +870,9 @@ function App() {
                                                     }
                                                 >
                                                     <td>
-                                                        {
-                                                            item.identity
-                                                        }
+                                                        {displayNumber(
+                                                            item
+                                                        )}
                                                     </td>
 
                                                     <td>
@@ -791,6 +885,20 @@ function App() {
                                                         {item.enabled
                                                             ? "Enabled"
                                                             : "Disabled"}
+
+                                                        {item.problem && (
+                                                            <div
+                                                                style={{
+                                                                    color:
+                                                                        "#fcd34d",
+                                                                }}
+                                                            >
+                                                                ⚠{" "}
+                                                                {
+                                                                    item.problem
+                                                                }
+                                                            </div>
+                                                        )}
                                                     </td>
 
                                                     <td>
@@ -809,7 +917,7 @@ function App() {
                                                             }}
                                                             onClick={() =>
                                                                 deleteNumber(
-                                                                    item.identity
+                                                                    item
                                                                 )
                                                             }
                                                         >
